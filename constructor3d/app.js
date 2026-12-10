@@ -53,6 +53,7 @@ const OPTIONS = {
     { id: "hoodie",   label: "худи" },
     { id: "shirt",    label: "рубашка" },
     { id: "jacket",   label: "пиджак" },
+    { id: "zip",      label: "куртка на молнии" },
     { id: "dress",    label: "платье", hides: "bottom" },
   ],
   bottom: [
@@ -368,6 +369,8 @@ function build() {
     for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.18, 1.0, 0.06), dark, [0.42 * sx, 2.75, chestZ - 0.05], { rot: [-0.15, 0, 0.16 * sx] });
   }
 
+  clothDetails(top, bottom);
+
   /* --- голова (без шеи — садится прямо на плечи) --- */
   add(headGeo(1), S, [0, H.y, 0]);
   for (const sx of [-1, 1]) add(sph(1), S, [H.a * 0.97 * sx, H.y - 0.22, -0.05], { scale: [0.2, 0.36, 0.22] });
@@ -377,17 +380,102 @@ function build() {
   if (state.pet !== "none") buildPet();
 }
 
+/* ---------- детали одежды: швы, подгибы, манжеты, карманы, молния ---------- */
+function seam(pts, r, m) { // тонкий шов/кант по точкам
+  return add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => V3(...p))), pts.length * 8, r, 6, false), m);
+}
+function ring(x, y, z, rx, rz, tube, m) { // горизонтальное кольцо (подгиб, манжета, резинка)
+  const t = add(new THREE.TorusGeometry(1, tube, 8, 48), m, [x, y, z], { rot: [Math.PI / 2, 0, 0] });
+  t.scale.set(rx, rz, 1);
+  return t;
+}
+/* точка на передней поверхности торса (эллипс в сечении) */
+const torsoPt = (x, y, out = 0.01) => {
+  const r = BODY.hipW, d = BODY.depth;
+  return [x, y, d * Math.sqrt(Math.max(0, r * r - x * x)) + out];
+};
+function clothDetails(top, bottom) {
+  const { crotch, waist, shoulder, legX, legR, hipW, depth } = BODY;
+  const dress = state.top === "dress";
+  const TD = mat(shade(top, -0.14)), TL = mat(shade(top, 0.06)), BD = mat(shade(bottom, -0.16));
+  const sleeveLong = !["tshirt", "dress"].includes(state.top);
+
+  /* верх: подол, складки на рукавах */
+  if (!dress) ring(0, waist - 0.1, 0, hipW + 0.07, (hipW + 0.07) * (depth + 0.05), 0.045, TD);
+  for (const sx of [-1, 1]) {
+    if (sleeveLong) { // складки у локтя
+      for (const [y, dx] of [[2.55, 0.06], [2.42, 0.08]]) {
+        const t = add(new THREE.TorusGeometry(0.33, 0.035, 6, 20, Math.PI * 0.9), TD, [(hipW + 0.12 + dx * 0.3) * sx, y, 0.06], { rot: [Math.PI / 2 + 0.25, 0, Math.PI * 0.55 + (sx < 0 ? Math.PI : 0)] });
+      }
+    } else ring((hipW + 0.1) * sx, 2.47, 0.05, 0.34, 0.34, 0.04, TD); // подгиб короткого рукава
+  }
+  /* по фасону */
+  if (state.top === "sweater") { // рубчик на манжетах и подоле
+    for (let i = 0; i < 3; i++) ring(0, waist - 0.02 - i * 0.07, 0, hipW + 0.08, (hipW + 0.08) * (depth + 0.05), 0.03, TD);
+    for (let x = -0.7; x <= 0.71; x += 0.35) seam([torsoPt(x * 0.95, shoulder - 0.35, 0.02), torsoPt(x, waist + 0.25, 0.02)], 0.025, TL); // «косы»
+  }
+  if (state.top === "hoodie") {
+    seam([torsoPt(-0.62, crotch + 0.85, 0.02), torsoPt(-0.4, crotch + 0.95, 0.02), torsoPt(0.4, crotch + 0.95, 0.02), torsoPt(0.62, crotch + 0.85, 0.02)], 0.03, TD);
+    for (const sx of [-1, 1]) add(sph(0.06, 10, 8), mat("#f7f5f0"), [0.25 * sx, 2.5, hipW * depth + 0.04]);
+  }
+  if (state.top === "zip") { // куртка на молнии со стойкой
+    seam([torsoPt(0, shoulder + 0.05, 0.02), torsoPt(0, waist - 0.05, 0.02)], 0.045, TD);
+    add(new RoundedBoxGeometry(0.1, 0.22, 0.05, 2, 0.02), mat("#c9c9cf", { metal: 0.8, rough: 0.3, keep: true }), torsoPt(0.03, shoulder - 0.3, 0.06));
+    ring(0, shoulder + 0.2, 0.02, 0.66, 0.55, 0.12, mat(top)); // стойка воротника
+    for (const sx of [-1, 1]) seam([torsoPt(0.42 * sx, crotch + 0.9, 0.02), torsoPt(0.58 * sx, crotch + 0.45, 0.02)], 0.025, TD); // карманы
+    for (const sx of [-1, 1]) seam([torsoPt(0.15 * sx, shoulder - 0.05, 0.02), torsoPt(0.75 * sx, shoulder - 0.25, 0.02)], 0.022, TD); // кокетка
+  }
+  if (state.top === "shirt") seam([torsoPt(0.08, shoulder - 0.05, 0.015), torsoPt(0.08, waist - 0.08, 0.015)], 0.02, TD); // планка
+  if (state.top === "jacket") for (const sx of [-1, 1]) {
+    seam([torsoPt(0.45 * sx, crotch + 0.7, 0.02), torsoPt(0.75 * sx, crotch + 0.68, 0.02)], 0.03, TD); // клапаны карманов
+    add(sph(0.065, 10, 8), TD, torsoPt(0.16, crotch + 0.85 - (sx + 1) * 0.25, 0.04));
+  }
+  if (dress) ring(0, 1.0, 0, hipW + 0.52, (hipW + 0.52) * 0.82, 0.05, TD);
+
+  /* низ */
+  if (dress) return;
+  if (state.bottom === "jeans" || state.bottom === "wide") {
+    // шлёвки, ширинка, карманы
+    for (const x of [-0.75, -0.3, 0.3, 0.75]) add(new THREE.BoxGeometry(0.07, 0.16, 0.05), BD, torsoPt(x * 0.95, waist - 0.07, 0.05));
+    seam([torsoPt(0.06, waist - 0.12, 0.03), torsoPt(0.1, crotch + 0.15, 0.03), torsoPt(0, crotch, 0.03)], 0.022, BD);
+    for (const sx of [-1, 1]) seam([torsoPt(0.42 * sx, waist - 0.12, 0.035), torsoPt(0.66 * sx, waist - 0.42, 0.035), torsoPt(0.88 * sx, waist - 0.5, 0.02)], 0.024, BD);
+  }
+  if (state.bottom === "jeans") for (const sx of [-1, 1]) { // боковой шов и подгиб
+    seam([[legX * sx + (legR + 0.07) * sx, crotch, 0], [legX * sx + (legR + 0.07) * sx, 0.9, 0.04]], 0.02, BD);
+    ring(legX * sx, 0.88, 0.04, legR + 0.1, legR + 0.1, 0.05, BD);
+  }
+  if (state.bottom === "wide") for (const sx of [-1, 1]) { // заломы-складки
+    for (const a of [-0.5, 0.4, 1.4]) {
+      const x0 = legX * sx, r0 = legR + 0.12, r1 = legR + 0.26;
+      seam([[x0 + Math.sin(a) * r0, crotch - 0.15, 0.04 + Math.cos(a) * r0 * 0.95], [x0 + Math.sin(a + 0.15) * r1, 0.55, 0.04 + Math.cos(a + 0.15) * r1]], 0.03, BD);
+    }
+  }
+  if (state.bottom === "shorts") for (const sx of [-1, 1]) ring(legX * sx, 1.12, 0, legR + 0.13, legR + 0.13, 0.045, BD);
+  if (state.bottom === "skirt") {
+    ring(0, 1.07, 0, hipW + 0.42, (hipW + 0.42) * 0.8, 0.04, BD);
+    for (let a = 0.3; a < Math.PI * 2; a += Math.PI / 6) { // складки
+      const s = Math.sin(a), c = Math.cos(a);
+      seam([[s * (hipW + 0.07), waist - 0.05, c * (hipW + 0.07) * 0.8], [s * (hipW + 0.44), 1.12, c * (hipW + 0.44) * 0.8]], 0.03, BD);
+    }
+  }
+}
+
 /* ---------- обувь: крупная, как у наших фигурок ---------- */
 function buildShoe(x, m, kind) {
   const sole = mat("#f3f1ec"), z = 0.16;
   if (kind === "sneakers") {
     add(new RoundedBoxGeometry(0.86, 0.2, 1.3, 3, 0.09), sole, [x, 0.1, z]);
     add(new RoundedBoxGeometry(0.8, 0.46, 1.18, 4, 0.22), m, [x, 0.38, z - 0.02]);
-    add(new RoundedBoxGeometry(0.5, 0.06, 0.5, 2, 0.03), mat(shade(col("cloth", state.shoesC).hex, -0.12)), [x, 0.6, z + 0.2], { rot: [-0.35, 0, 0] });
+    const lace = mat(shade(col("cloth", state.shoesC).hex, -0.2));
+    for (let i = 0; i < 3; i++) add(new RoundedBoxGeometry(0.42, 0.05, 0.07, 2, 0.02), lace, [x, 0.56 - i * 0.04, z + 0.12 + i * 0.13], { rot: [-0.4, 0, 0] });
+    seam([[x - 0.41, 0.22, z - 0.5], [x - 0.42, 0.24, z + 0.3]], 0.02, mat("#d9d5ce")); // полоса подошвы
+    seam([[x + 0.41, 0.22, z - 0.5], [x + 0.42, 0.24, z + 0.3]], 0.02, mat("#d9d5ce"));
   } else if (kind === "boots") {
     add(new RoundedBoxGeometry(0.88, 0.18, 1.28, 3, 0.08), mat(shade(col("cloth", state.shoesC).hex, -0.25)), [x, 0.09, z]);
     add(new RoundedBoxGeometry(0.82, 0.5, 1.2, 4, 0.22), m, [x, 0.4, z]);
     cone(0.44, 0.44, 1.0, 0.45, m, x, 0.02);
+    ring(x, 0.98, 0.02, 0.45, 0.45, 0.04, mat(shade(col("cloth", state.shoesC).hex, -0.15)));
+    for (let i = 0; i < 3; i++) add(new THREE.BoxGeometry(0.3, 0.04, 0.05), mat(shade(col("cloth", state.shoesC).hex, -0.3)), [x, 0.6 + i * 0.13, 0.46], { rot: [0, 0, (i % 2 ? 0.3 : -0.3)] });
   } else {
     add(new RoundedBoxGeometry(0.72, 0.32, 1.16, 4, 0.15), m, [x, 0.16, z]);
   }
@@ -433,71 +521,175 @@ function buildFace(skin, hair) {
     }
 }
 
-/* ---------- причёски: объёмные, с крупными прядями ---------- */
+/* ---------- пряди: изогнутая трубка, сужается к кончику ---------- */
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+/* направление из центра головы: phi 0 — левый бок, π/2 — лицо, π — правый бок; theta 0 — макушка */
+/* th — в долях π (0 — макушка, 0.5 — уровень центра головы, 1 — низ) */
+const dirOf = (phi, th) => { th *= Math.PI; return V3(-Math.cos(phi) * Math.sin(th), Math.cos(th), Math.sin(phi) * Math.sin(th)); };
+let HAT = false; // под кепкой/шапкой пряди на макушке прижаты к голове
+const PT = (phi, th, k = 1.08) => { const d = dirOf(phi, th); if (HAT && th < 0.42) k = Math.min(k, 1.03); return V3(...surf(d.x, d.y, d.z, k)); };
+function strandGeo(pts, r0, r1 = 0.025, flat = 0.72) {
+  const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+  const seg = Math.max(12, pts.length * 5), rs = 8;
+  const g = new THREE.TubeGeometry(curve, seg, 1, rs, false);
+  const p = g.attributes.position, c = new THREE.Vector3(), v = new THREE.Vector3();
+  const fr = curve.computeFrenetFrames(seg, false);
+  for (let i = 0; i <= seg; i++) {
+    const u = i / seg;
+    curve.getPointAt(u, c);
+    const r = r1 + (r0 - r1) * (1 - u ** 1.6) * (u < 0.08 ? 0.75 + u * 3 : 1); // корень чуть тоньше, к кончику — на нет
+    for (let j = 0; j <= rs; j++) {
+      const k = i * (rs + 1) + j;
+      v.fromBufferAttribute(p, k).sub(c);
+      // прядь чуть сплюснута — как скульптурные пряди
+      const bn = fr.binormals[i], along = v.dot(bn);
+      v.addScaledVector(bn, along * (flat - 1)).multiplyScalar(r);
+      p.setXYZ(k, c.x + v.x, c.y + v.y, c.z + v.z);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const lockOf = (M, pts, r0, r1, flat) => add(strandGeo(pts, r0, r1, flat), M);
+const inFace = (phi, w = 0.36) => Math.abs(phi - Math.PI / 2) < w * Math.PI;
+const wrap = a => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+
+/* ---------- причёски ---------- */
 function buildHair(M, hex) {
   const h = state.hair, PI = Math.PI;
   if (h === "bald") return;
-  const cap = (k = 1.08, len = 0.5, tilt = -0.38) => shell(k, M, 0, 2 * PI, 0, len * PI, tilt);
-  const sides = (to, k = 1.1) => { const gap = 0.7 * PI; return shell(k, M, 0.5 * PI + gap / 2, 2 * PI - gap, 0.16 * PI, to * PI); };
-  const lock = (p, s, r) => add(sph(1, 24, 16), M, p, { scale: s, rot: r });
-  /* пробор сбоку и большая волна надо лбом — как на наших моделях */
-  const sidePart = (k = 1.1) => {
-    const [x1, y1, z1] = surf(-0.45, 0.85, 0.55, k), [x2, y2, z2] = surf(0.55, 0.75, 0.6, k);
-    lock([x1, y1, z1], [0.75, 0.42, 0.5], [0.55, 0, 0.55]);
-    lock([x2, y2, z2], [1.15, 0.48, 0.55], [0.55, 0, -0.5]);
-  };
+  HAT = state.acc.includes("cap") || state.acc.includes("beanie");
+  // подложка под прядями — чтобы между ними не просвечивала голова
+  const UM = mat(shade(hex, -0.04), { double: true, rough: 0.7 });
+  const cap = (k = 1.05, len = 0.5, tilt = -0.38, m = UM) => shell(k, m, 0, 2 * PI, 0, len * PI, tilt);
+  const sides = (to, k = 1.07) => { const gap = 0.7 * PI; return shell(k, UM, 0.5 * PI + gap / 2, 2 * PI - gap, 0.14 * PI, to * PI); };
+  const rnd = (i, s = 1) => Math.sin(i * 12.9898 + s * 78.233) * 0.5; // стабильный «шум» -0.5..0.5
 
-  if (h === "buzz") { cap(1.03, 0.5, -0.32); return; }
+  if (h === "buzz") { cap(1.03, 0.5, -0.32, M); return; }
+
+  /* короткая и с укладкой: «рваная» текстура из коротких прядей от макушки */
   if (h === "short" || h === "quiff") {
-    cap(1.08, 0.5, -0.42);
-    shell(1.075, M, 0.5 * PI + 0.55 * PI, 0.9 * PI, 0.28 * PI, 0.3 * PI); // затылок
-    for (const sx of [-1, 1]) shell(1.07, M, sx < 0 ? 0.03 * PI : 0.67 * PI, 0.3 * PI, 0.3 * PI, 0.18 * PI); // виски
-    if (h === "quiff") { // зачёс вверх-назад
-      lock(surf(0.1, 0.9, 0.45, 1.12), [1.25, 0.5, 0.7], [0.45, 0, 0.12]);
-      lock(surf(-0.5, 0.85, 0.3, 1.1), [0.7, 0.4, 0.7], [0.3, 0, 0.4]);
-    } else for (let i = -2; i <= 2; i++) lock(surf(i * 0.3, 0.72, 0.62, 1.08), [0.36, 0.26, 0.3], [0.5, 0, -i * 0.18]);
+    cap(1.05, h === "quiff" ? 0.45 : 0.5, -0.42, h === "quiff" ? M : UM);
+    let n = 0;
+    for (const [th0, cnt] of [[0.03, 8], [0.13, 14], [0.23, 20], [0.33, 24]]) {
+      for (let i = 0; i < cnt; i++, n++) {
+        const phi = (i / cnt) * 2 * PI + th0 * 2;
+        const front = Math.sin(phi);
+        const lim = front > 0.3 ? 0.36 + (1 - front) * 0.12 : 0.52 - Math.max(0, front) * 0.1; // лоб открыт, затылок ниже
+        if (th0 > lim - 0.05) continue;
+        if (h === "quiff" && front > 0.5 && th0 > 0.1) continue; // спереди — зачёс
+        const th1 = Math.min(lim, th0 + 0.17), dp = rnd(n) * 0.12;
+        lockOf(M, [PT(phi, th0, 1.07), PT(phi + dp * 0.5, (th0 + th1) / 2, 1.1), PT(phi + dp, th1, 1.065)], 0.17, 0.03);
+      }
+    }
+    if (h === "quiff") for (let i = -4; i <= 4; i++) { // пряди спереди вверх и назад
+      const phi = PI / 2 + i * 0.075 * PI;
+      lockOf(M, [PT(phi, 0.39, 1.04), PT(phi, 0.29, 1.22), PT(phi - 0.05, 0.15, 1.24), PT(phi - 0.1, 0.05, 1.1)], 0.22, 0.04);
+    }
     return;
   }
+
+  /* каре и длинные: пряди от макушки вниз, у лица — уходят в стороны (или чёлка) */
   if (h === "bob" || h === "bobB" || h === "long" || h === "longB") {
-    cap(1.11, 0.48, -0.12);
-    sides(h.startsWith("bob") ? 0.6 : 0.66);
-    if (h.endsWith("B")) shell(1.12, M, 0.5 * PI - 0.36 * PI, 0.72 * PI, 0.08 * PI, 0.27 * PI); // чёлка
-    else sidePart(1.12);
-    if (h.startsWith("long")) {
-      // сзади — мягкая волна до лопаток, по бокам — волнистые пряди на плечи
-      lock([0, H.y - 1.35, -0.62], [1.68, 1.85, 0.9], [0.08, 0, 0]);
-      for (const sx of [-1, 1]) {
-        limb([1.5 * sx, H.y - 0.6, 0.15], [1.42 * sx, CHIN - 0.25, 0.32], 0.36, M);
-        limb([1.42 * sx, CHIN - 0.25, 0.32], [1.22 * sx, CHIN - 0.75, 0.38], 0.3, M);
+    const isLong = h.startsWith("long"), bangs = h.endsWith("B");
+    cap(1.06, bangs ? 0.48 : 0.4, -0.32); sides(isLong ? 0.66 : 0.6);
+    const end = isLong ? 0.66 : 0.62;
+    const part = PI / 2 - 0.12 * PI; // пробор чуть сбоку
+    for (const [th0, cnt, k] of [[0.03, 26, 1.1], [0.12, 30, 1.13]]) {
+      for (let i = 0; i < cnt; i++) {
+        const phi = wrap(part + (i / cnt) * 2 * PI + (k > 1.1 ? PI / cnt : 0));
+        const pts = [PT(phi, th0, k - 0.02)];
+        let last;
+        if (inFace(phi, 0.4)) {
+          if (bangs) { // чёлка прямо вниз
+            if (!inFace(phi, 0.3)) continue;
+            pts.push(PT(phi, 0.2, k + 0.02), PT(phi + rnd(i) * 0.05, 0.33, k - 0.02));
+            lockOf(M, pts, 0.2, 0.04); continue;
+          }
+          // от пробора волна в сторону виска
+          const side = phi < part ? -1 : 1;
+          const p2 = side < 0 ? 0.08 * PI : 0.92 * PI;
+          pts.push(PT(phi + side * 0.12 * PI, 0.22, k + 0.06), PT((phi + p2) / 2 + side * 0.1, 0.4, k + 0.03), PT(p2 + side * 0.02, end - 0.02, k));
+          last = PT(p2 + side * 0.05, end + 0.04, k - 0.06);
+        } else {
+          pts.push(PT(phi, (th0 + end) / 2, k + 0.02), PT(phi + rnd(i) * 0.04, end, k));
+          last = PT(phi, end + 0.05, k - 0.07); // кончики подкручены внутрь
+        }
+        if (!isLong) { pts.push(last); lockOf(M, pts, 0.24, 0.05); continue; }
+        // длинные: свисают ниже плеч, мягкая волна
+        const e = pts[pts.length - 1], out = V3(e.x, 0, e.z).normalize();
+        const back = e.z < -0.3, len = back ? 2.3 : 1.9;
+        for (let s = 1; s <= 4; s++) {
+          const t = s / 4, w = Math.sin(t * PI * 2 + i) * 0.14;
+          pts.push(V3(e.x + out.x * (0.12 * t) + w * out.z, e.y - len * t, e.z + out.z * (back ? 0.05 : 0.18) * t - w * out.x));
+        }
+        lockOf(M, pts, 0.26, 0.05);
+      }
+    }
+    if (!bangs) for (let j = 0; j < 7; j++) { // меньшая сторона пробора — пряди зачёсаны к виску
+      const t = j / 6;
+      lockOf(M, [PT(part - 0.01, 0.04 + t * 0.22, 1.1), PT(part - 0.06 * PI - t * 0.05, 0.2 + t * 0.12, 1.14),
+        PT(0.2 * PI - t * 0.04, 0.36 + t * 0.06, 1.12), PT(0.09 * PI, end - 0.04, 1.09)], 0.2, 0.05);
+    }
+    if (isLong) add(sph(1, 32, 24), UM, [0, H.y - 1.4, -0.75], { scale: [1.5, 1.6, 0.72] }); // объём внутри
+    return;
+  }
+
+  /* хвост и пучок: пряди от линии роста волос к резинке */
+  if (h === "pony" || h === "bun") {
+    cap(1.05, 0.5, -0.35);
+    const tie = h === "pony" ? V3(0, H.y + 0.85, -1.45) : V3(0, H.y + H.b + 0.05, -0.35);
+    for (let i = 0; i < 30; i++) {
+      const phi = (i / 30) * 2 * PI;
+      const fr = Math.sin(phi), th0 = fr > 0.3 ? 0.31 : 0.47 - Math.max(0, fr) * 0.16;
+      const a = PT(phi, th0, 1.06), b = PT(phi, th0 * 0.55, 1.12);
+      const mid = b.clone().lerp(tie, 0.45); mid.add(mid.clone().sub(V3(0, H.y, 0)).normalize().multiplyScalar(0.1));
+      lockOf(M, [a, b, mid, tie], 0.2, 0.08);
+    }
+    if (h === "pony") {
+      add(new THREE.TorusGeometry(0.3, 0.09, 10, 24), mat(col("cloth", state.accC).hex), tie.toArray(), { rot: [1.2, 0, 0] });
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * 2 * PI, o = V3(Math.cos(a) * 0.16, 0, Math.sin(a) * 0.12);
+        const pts = [tie.clone().add(o)];
+        for (let s = 1; s <= 5; s++) {
+          const t = s / 5;
+          pts.push(V3(o.x * (1 + t * 2) + Math.sin(t * 5 + i) * 0.1, tie.y + 0.15 - 2.6 * t, tie.z - 0.35 - 0.3 * t + o.z * (1 + t * 2)));
+        }
+        lockOf(M, pts, 0.2, 0.04);
+      }
+    } else {
+      const c = tie.clone().add(V3(0, 0.55, -0.1));
+      add(sph(0.62), UM, c.toArray());
+      for (let i = 0; i < 7; i++) { // пучок — пряди спиралью
+        const pts = [];
+        for (let s = 0; s <= 10; s++) {
+          const a = s * 0.75 + i * 0.9, y = -0.5 + s * 0.11;
+          const r = Math.sqrt(Math.max(0.05, 0.42 - y * y * 0.9)) * 1.05;
+          pts.push(V3(c.x + Math.cos(a) * r, c.y + y * 1.1, c.z + Math.sin(a) * r));
+        }
+        lockOf(M, pts, 0.16, 0.05);
       }
     }
     return;
   }
-  if (h === "pony" || h === "bun") {
-    cap(1.07, 0.56, -0.15);
-    if (h === "pony") {
-      add(sph(0.34), M, [0, H.y + 0.8, -1.5]);
-      const t = limb([0, H.y + 0.7, -1.7], [0, H.y - 1.7, -1.9], 0.44, M);
-      t.scale.set(1, 1, 0.8);
-      add(new THREE.TorusGeometry(0.3, 0.08, 10, 24), mat(col("cloth", state.accC).hex), [0, H.y + 0.78, -1.58], { rot: [1.2, 0, 0] });
-    } else {
-      add(sph(0.78), M, [0, H.y + H.b + 0.4, -0.45]);
-      add(new THREE.TorusGeometry(0.52, 0.11, 10, 28), M, [0, H.y + H.b + 0.1, -0.38], { rot: [PI / 2 - 0.3, 0, 0] });
-    }
-    sidePart(1.08);
-    return;
-  }
+
+  /* кудри: колечки-спиральки по всей голове, лицо открыто */
   if (h === "curly") {
     cap(1.06, 0.42, -0.3);
-    const g = sph(1, 16, 12);
-    for (let th = 0.05; th <= 0.68; th += 0.08) {
-      const ring = Math.max(1, Math.round(28 * Math.sin(th * PI)));
-      for (let i = 0; i < ring; i++) {
-        const ph = (i / ring) * 2 * PI + th * 3;
-        const fx = Math.cos(ph), fz = Math.sin(ph);
-        if (fz > 0.35 && th > 0.34) continue; // лицо открыто
-        const s = Math.sin(th * PI);
-        add(g, M, surf(-fx * s, Math.cos(th * PI), fz * s, 1.12), { scale: [0.38, 0.38, 0.38], shadow: false });
+    let n = 0;
+    for (let th = 0.04; th <= 0.7; th += 0.075) {
+      const ring = Math.max(1, Math.round(24 * Math.sin(th * PI)));
+      for (let i = 0; i < ring; i++, n++) {
+        const phi = (i / ring) * 2 * PI + th * 3;
+        if (Math.sin(phi) > 0.35 && th > 0.34) continue;
+        const c = PT(phi, th, 1.13), out = c.clone().sub(V3(0, H.y, 0)).normalize();
+        const t1 = V3(0, 1, 0).cross(out).normalize(), t2 = out.clone().cross(t1);
+        const pts = [];
+        for (let s = 0; s <= 8; s++) { // маленькая спираль
+          const a = s * 0.95 + n, r = 0.2 - s * 0.012;
+          pts.push(c.clone().addScaledVector(t1, Math.cos(a) * r).addScaledVector(t2, Math.sin(a) * r - s * 0.03).addScaledVector(out, 0.08 * Math.sin(s)));
+        }
+        lockOf(M, pts, 0.13, 0.05, 1);
       }
     }
   }
@@ -518,16 +710,16 @@ function buildAcc(accHex) {
     onHead(new THREE.CapsuleGeometry(0.04, 0.2, 4, 8), frame, 0, EYE.y + 0.12, 1, 0.14).rotateZ(PI / 2);
   }
   if (A.includes("cap")) {
-    shell(1.12, mat(accHex, { double: true }), 0, 2 * PI, 0, 0.42 * PI, -0.14);
-    const v = add(new THREE.CylinderGeometry(1.2, 1.2, 0.09, 40, 1, false, -0.55, 1.1), AM, surf(0, 0.55, 0.8, 1.0));
+    shell(1.19, mat(accHex, { double: true }), 0, 2 * PI, 0, 0.42 * PI, -0.14);
+    const v = add(new THREE.CylinderGeometry(1.2, 1.2, 0.09, 40, 1, false, -0.55, 1.1), AM, surf(0, 0.55, 0.8, 1.06));
     v.rotation.x = 0.16; v.scale.set(1.25, 1, 1.25);
-    add(sph(0.13, 12, 10), AM, [0, H.y + H.b * 1.12 + 0.02, -0.3]);
+    add(sph(0.13, 12, 10), AM, [0, H.y + H.b * 1.19 + 0.02, -0.3]);
   }
   if (A.includes("beanie")) {
-    shell(1.14, mat(accHex, { double: true }), 0, 2 * PI, 0, 0.42 * PI, -0.2);
+    shell(1.2, mat(accHex, { double: true }), 0, 2 * PI, 0, 0.42 * PI, -0.2);
     const band = add(new THREE.TorusGeometry(1, 0.18, 12, 48), mat(shade(accHex, -0.08)), [0, H.y + 0.72, -0.22], { rot: [PI / 2 - 0.2, 0, 0] });
-    band.scale.set(H.a * 1.07, H.c * 1.07, 1);
-    add(sph(0.38), mat(shade(accHex, 0.15)), [0, H.y + H.b * 1.14 + 0.2, -0.45]);
+    band.scale.set(H.a * 1.13, H.c * 1.13, 1);
+    add(sph(0.38), mat(shade(accHex, 0.15)), [0, H.y + H.b * 1.2 + 0.2, -0.45]);
   }
   if (A.includes("phones")) {
     const band = add(new THREE.TorusGeometry(H.a * 1.14, 0.11, 10, 48, PI), AM, [0, H.y - 0.15, -0.1]);
@@ -554,7 +746,7 @@ function buildAcc(accHex) {
   }
   if (A.includes("keychain")) {
     const metal = mat("#c9c9cf", { rough: 0.25, metal: 0.9, keep: true });
-    const top = H.y + H.b * (["cap", "beanie"].some(a => A.includes(a)) ? 1.14 : 1.0) + (state.hair === "bun" ? 0.95 : 0.05);
+    const top = H.y + H.b * (["cap", "beanie"].some(a => A.includes(a)) ? 1.2 : 1.1) + (state.hair === "bun" ? 0.95 : 0.05);
     add(new THREE.TorusGeometry(0.13, 0.035, 8, 20), metal, [0, top + 0.08, 0], { rot: [0, PI / 2, 0] });
     add(new THREE.TorusGeometry(0.44, 0.045, 8, 40), metal, [0, top + 0.6, 0], { rot: [0, PI / 2, 0] });
   }
@@ -651,10 +843,12 @@ function loop() {
 }
 
 /* снимок модели спереди — для картинки и заявки */
-function snapshot(w = 900, h = 1200) {
+function snapshot(w = 900, h = 1200, o = {}) {
   if (!renderer) return Promise.resolve(null);
   const cam = new THREE.PerspectiveCamera(26, w / h, 0.1, 200);
-  cam.position.set(3.2, 5.6, 23.5); cam.lookAt(0, 3.55, 0);
+  if (o.head) { // крупный план головы (для проверки)
+    const a = o.ang || 0; cam.position.set(Math.sin(a) * 11, H.y + 1, Math.cos(a) * 11); cam.lookAt(0, H.y, 0);
+  } else { cam.position.set(3.2, 5.6, 23.5); cam.lookAt(0, 3.55, 0); }
   const rt = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false });
   rt.setSize(w, h, false); rt.outputColorSpace = THREE.SRGBColorSpace;
   rt.shadowMap.enabled = true; rt.shadowMap.type = THREE.PCFSoftShadowMap;
